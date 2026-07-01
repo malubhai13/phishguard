@@ -4,7 +4,11 @@ A production-grade **ML-powered phishing URL detection service** built with Fast
 
 ---
 
-## Live Demo
+## 🚀 Live Demo
+
+### 🌐 Web Application
+**Frontend:** https://phishhguard.netlify.app/
+
 - **API**: `http://<your-ec2-ip>:8000`
 - **Interactive Docs**: `http://<your-ec2-ip>:8000/docs`
 - **Grafana Dashboard**: `http://<your-ec2-ip>:3000`
