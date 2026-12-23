@@ -1,15 +1,13 @@
-import React, { useMemo, useState, useRef } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { apiUrl } from '../config';
-import { IconDownload, IconSearch } from './Icons';
+import { IconDownload } from './Icons';
 import './BatchScanner.css';
 
-const SAMPLE_BATCH = [
+const SAMPLE = [
   'https://github.com/scikit-learn/scikit-learn',
-  'http://secure-paypal-login.xyz/account/verify?id=12345',
-  'https://docs.python.org/3/library/os.html',
-  'http://192.168.1.1/banking/signin.php?user=update',
+  'https://example.com',
+  'http.url.com',
   'hello123',
-  'ftp://unsupported.example.com/file',
 ].join('\n');
 
 export default function BatchScanner({ onInspectResult }) {
@@ -17,31 +15,28 @@ export default function BatchScanner({ onInspectResult }) {
   const [response, setResponse] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [filter, setFilter] = useState('all');
-  const submittingRef = useRef(false);
+  const lockRef = useRef(false);
 
   const lines = useMemo(
     () => text.split('\n').map((l) => l.trim()).filter(Boolean),
     [text]
   );
 
-  const handleAnalyze = async () => {
-    if (loading || submittingRef.current) return;
-    if (lines.length === 0) {
-      setError('Enter at least one URL to analyze.');
+  const runBatch = async () => {
+    if (loading || lockRef.current) return;
+    if (!lines.length) {
+      setError('Add at least one URL.');
       return;
     }
     if (lines.length > 100) {
-      setError('Batch limit is 100 URLs per request.');
+      setError('Maximum 100 URLs at a time.');
       return;
     }
 
-    submittingRef.current = true;
+    lockRef.current = true;
     setLoading(true);
     setError('');
     setResponse(null);
-    setFilter('all');
-
     try {
       const res = await fetch(apiUrl('/predict/batch'), {
         method: 'POST',
@@ -50,84 +45,59 @@ export default function BatchScanner({ onInspectResult }) {
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data?.detail || 'Batch analysis failed.');
+        setError(data?.detail || 'Something went wrong.');
         return;
       }
       setResponse(data);
     } catch {
-      setError('Could not reach the PhishGuard API. Verify the backend is running.');
+      setError('Could not reach the API.');
     } finally {
       setLoading(false);
-      submittingRef.current = false;
+      lockRef.current = false;
     }
   };
 
-  const results = useMemo(() => response?.results || [], [response]);
-  const filteredResults = useMemo(() => {
-    if (filter === 'all') return results;
-    if (filter === 'phishing') return results.filter((r) => r.label === 'Phishing');
-    if (filter === 'legitimate') return results.filter((r) => r.label === 'Legitimate');
-    if (filter === 'invalid') return results.filter((r) => r.validation_status === 'invalid');
-    return results;
-  }, [results, filter]);
-
-  const exportCsv = () => {
-    if (!results.length) return;
-    const header = 'URL,Validation Status,Label,Hostname,Risk Level,Phishing Probability,Model Confidence,Timestamp\n';
-    const escape = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
-    const rows = results
-      .map((r) =>
-        [
-          escape(r.url),
-          escape(r.validation_status),
-          escape(r.label),
-          escape(r.hostname || ''),
-          escape(r.risk_level),
-          r.risk_score ?? '',
-          r.confidence ?? '',
-          escape(r.timestamp),
-        ].join(',')
-      )
-      .join('\n');
-    const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'phishguard_batch_results.csv';
-    link.click();
-    URL.revokeObjectURL(url);
-  };
-
+  const results = response?.results || [];
   const summary = response?.summary;
 
+  const exportCsv = () => {
+    const header = 'URL,Status,Verdict,Score\n';
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = results
+      .map((r) => [esc(r.url), esc(r.validation_status), esc(r.label), r.risk_score ?? ''].join(','))
+      .join('\n');
+    const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8;' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'phishguard_results.csv';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
   return (
-    <section className="batch-page">
-      <div className="page-header">
-        <h1 className="page-title">Batch URL Analysis</h1>
-        <p className="page-subtitle">
-          Submit up to 100 URLs (one per line). Every entry is validated offline before inference;
-          invalid inputs are reported separately and never passed to the model.
-        </p>
+    <section className="batch-wrap">
+      <div className="page-head">
+        <h1 className="page-title">Batch check</h1>
+        <p className="page-sub">One URL per line (up to 100). Non-existent domains are skipped automatically.</p>
       </div>
 
-      <div className="panel-card batch-card">
-        <div className="batch-card-top">
-          <label htmlFor="batch-textarea" className="batch-label">URL list</label>
-          <div className="batch-top-actions">
-            <button type="button" className="btn-ghost" onClick={() => setText(SAMPLE_BATCH)} disabled={loading}>
-              Load sample batch
+      <div className="detail-card">
+        <div className="batch-top">
+          <span className="batch-count">{lines.length} / 100</span>
+          <div className="batch-links">
+            <button type="button" className="text-toggle" onClick={() => setText(SAMPLE)} disabled={loading}>
+              Load sample
             </button>
-            <button type="button" className="btn-ghost" onClick={() => { setText(''); setResponse(null); setError(''); }} disabled={loading}>
+            <button type="button" className="text-toggle" onClick={() => { setText(''); setResponse(null); setError(''); }} disabled={loading}>
               Clear
             </button>
           </div>
         </div>
 
         <textarea
-          id="batch-textarea"
           className="batch-textarea"
-          rows={8}
-          placeholder="https://example.com&#10;http://192.168.1.1/login&#10;hello123"
+          rows={7}
+          placeholder={'https://example.com\nhttps://github.com\nhttp.url.com'}
           value={text}
           onChange={(e) => {
             setText(e.target.value);
@@ -137,148 +107,61 @@ export default function BatchScanner({ onInspectResult }) {
           spellCheck="false"
         />
 
-        <div className="batch-card-bottom">
-          <span className={`line-counter ${lines.length > 100 ? 'is-over' : ''}`}>
-            {lines.length} / 100 URLs
-          </span>
-          <div className="batch-submit-group">
-            {results.length > 0 && (
-              <button type="button" className="btn-outline" onClick={exportCsv}>
-                <IconDownload size={14} />
-                <span>Export CSV</span>
-              </button>
-            )}
-            <button
-              id="batch-analyze-btn"
-              type="button"
-              className="btn-primary-solid"
-              onClick={handleAnalyze}
-              disabled={loading || lines.length === 0 || lines.length > 100}
-            >
-              {loading ? (
-                <>
-                  <span className="btn-spinner" aria-hidden="true" />
-                  <span>Analyzing…</span>
-                </>
-              ) : (
-                <>
-                  <IconSearch size={14} />
-                  <span>Analyze Batch</span>
-                </>
-              )}
-            </button>
-          </div>
-        </div>
+        {error && <div className="field-error" role="alert">{error}</div>}
 
-        {error && <div className="scanner-error" role="alert">{error}</div>}
+        <div className="batch-actions">
+          {results.length > 0 && (
+            <button type="button" className="outline-btn" onClick={exportCsv}>
+              <IconDownload size={14} />
+              <span>Export CSV</span>
+            </button>
+          )}
+          <button
+            id="batch-analyze-btn"
+            type="button"
+            className="primary-btn"
+            onClick={runBatch}
+            disabled={loading || !lines.length || lines.length > 100}
+          >
+            {loading ? 'Checking…' : 'Check all'}
+          </button>
+        </div>
       </div>
 
       {summary && (
         <>
-          <div className="kpi-grid">
-            <div className="kpi-card">
-              <span className="kpi-label">Total Submitted</span>
-              <span className="kpi-value">{summary.total_submitted}</span>
-            </div>
-            <div className="kpi-card">
-              <span className="kpi-label">Valid URLs</span>
-              <span className="kpi-value">{summary.valid_count}</span>
-            </div>
-            <div className="kpi-card kpi-card--amber">
-              <span className="kpi-label">Invalid URLs</span>
-              <span className="kpi-value">{summary.invalid_count}</span>
-            </div>
-            <div className="kpi-card kpi-card--red">
-              <span className="kpi-label">Phishing</span>
-              <span className="kpi-value">{summary.phishing_count}</span>
-            </div>
-            <div className="kpi-card kpi-card--green">
-              <span className="kpi-label">Legitimate</span>
-              <span className="kpi-value">{summary.legitimate_count}</span>
-            </div>
+          <div className="summary-strip">
+            <div className="sum-item"><strong>{summary.total_submitted}</strong><span>Total</span></div>
+            <div className="sum-item sum-item--safe"><strong>{summary.legitimate_count}</strong><span>Legitimate</span></div>
+            <div className="sum-item sum-item--phish"><strong>{summary.phishing_count}</strong><span>Phishing</span></div>
+            <div className="sum-item sum-item--warn"><strong>{summary.invalid_count}</strong><span>Not found / invalid</span></div>
           </div>
 
-          <div className="panel-card">
-            <div className="panel-header panel-header--wrap">
-              <div>
-                <h2 className="panel-title">Results ({filteredResults.length})</h2>
-                <p className="panel-subtitle">
-                  Completed in {response.latency_ms.toFixed(1)} ms · Click any row to view full analysis.
-                </p>
-              </div>
-              <div className="filter-pills">
-                {[
-                  ['all', `All (${results.length})`],
-                  ['phishing', `Phishing (${summary.phishing_count})`],
-                  ['legitimate', `Legitimate (${summary.legitimate_count})`],
-                  ['invalid', `Invalid (${summary.invalid_count})`],
-                ].map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className={`filter-pill ${filter === key ? 'is-active' : ''}`}
-                    onClick={() => setFilter(key)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
+          <div className="detail-card table-card">
             <div className="table-scroll">
-              <table className="batch-table">
+              <table className="clean-table">
                 <thead>
                   <tr>
-                    <th>#</th>
-                    <th>Submitted URL</th>
-                    <th>Verdict</th>
-                    <th>Hostname</th>
-                    <th className="th-right">P(Phishing)</th>
-                    <th className="th-right">Action</th>
+                    <th>URL</th>
+                    <th>Result</th>
+                    <th className="align-right">Score</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredResults.map((item, idx) => {
-                    const rowTone =
-                      item.validation_status === 'invalid'
-                        ? 'invalid'
-                        : item.label === 'Phishing'
-                          ? 'phishing'
-                          : 'legitimate';
+                  {results.map((r, i) => {
+                    const isInv = r.validation_status === 'invalid';
+                    const isNotFound = isInv && r.error_code === 'domain_not_found';
+                    const tone = isInv ? 'invalid' : r.label === 'Phishing' ? 'phishing' : 'legitimate';
                     return (
-                      <tr
-                        key={`${item.url}-${idx}`}
-                        className="batch-row"
-                        onClick={() => onInspectResult(item)}
-                      >
-                        <td className="td-muted">{idx + 1}</td>
-                        <td className="td-url-cell" title={item.url}>
-                          <code>{item.url}</code>
-                        </td>
+                      <tr key={`${r.url}-${i}`} className="clickable-row" onClick={() => onInspectResult(r)}>
+                        <td className="url-cell"><code>{r.url}</code></td>
                         <td>
-                          <span className={`verdict-chip verdict-chip--${rowTone}`}>
-                            {item.label}
+                          <span className={`pill pill--${tone}`}>
+                            {isNotFound ? 'Not found' : isInv ? 'Invalid' : r.label}
                           </span>
                         </td>
-                        <td className="td-muted">
-                          <code>{item.hostname || 'Model skipped'}</code>
-                        </td>
-                        <td className="td-right">
-                          <code>
-                            {item.risk_score != null ? `${(item.risk_score * 100).toFixed(1)}%` : '—'}
-                          </code>
-                        </td>
-                        <td className="td-right">
-                          <button
-                            type="button"
-                            className="row-inspect-btn"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onInspectResult(item);
-                            }}
-                          >
-                            Details
-                          </button>
+                        <td className="align-right">
+                          <code>{r.risk_score != null ? `${(r.risk_score * 100).toFixed(0)}%` : '—'}</code>
                         </td>
                       </tr>
                     );

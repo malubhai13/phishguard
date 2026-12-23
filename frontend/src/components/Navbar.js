@@ -1,72 +1,40 @@
 import React from 'react';
 import { ShieldLogo } from './Icons';
-import { apiUrl } from '../config';
 import './Navbar.css';
 
-const NAV_ITEMS = [
-  { id: 'home', label: 'Analyze' },
-  { id: 'batch', label: 'Batch Scan' },
-  { id: 'technology', label: 'Technology' },
-];
-
-export default function Navbar({ activePage, onNavigate, apiStatus, healthInfo }) {
+export default function Navbar({ activePage, onNavigate, apiStatus }) {
   const statusLabel =
-    apiStatus === 'online'
-      ? healthInfo?.model_loaded === false
-        ? 'Model Unavailable'
-        : 'API Online'
-      : apiStatus === 'offline'
-        ? 'API Offline'
-        : 'Connecting…';
-
-  const statusTone =
-    apiStatus === 'online'
-      ? healthInfo?.model_loaded === false
-        ? 'degraded'
-        : 'online'
-      : apiStatus === 'offline'
-        ? 'offline'
-        : 'checking';
+    apiStatus === 'online' ? 'Online' : apiStatus === 'offline' ? 'Offline' : '…';
 
   return (
-    <header className="navbar-shell">
+    <header className="navbar">
       <div className="navbar-inner">
-        <button
-          type="button"
-          className="brand-btn"
-          onClick={() => onNavigate('home')}
-          aria-label="PhishGuard Home"
-        >
-          <ShieldLogo size={22} />
-          <span className="brand-wordmark">PhishGuard</span>
+        <button type="button" className="brand" onClick={() => onNavigate('home')}>
+          <ShieldLogo size={20} />
+          <span>PhishGuard</span>
         </button>
 
-        <nav className="nav-links" aria-label="Primary navigation">
-          {NAV_ITEMS.map((item) => (
+        <nav className="nav-group" aria-label="Main navigation">
+          {[
+            ['home', 'Check'],
+            ['batch', 'Batch'],
+            ['about', 'About'],
+          ].map(([id, label]) => (
             <button
-              key={item.id}
+              key={id}
               type="button"
-              id={`nav-${item.id}`}
-              className={`nav-link ${activePage === item.id || (item.id === 'home' && activePage === 'results') ? 'is-active' : ''}`}
-              onClick={() => onNavigate(item.id)}
+              id={`nav-${id}`}
+              className={`nav-btn ${activePage === id || (id === 'home' && activePage === 'results') ? 'is-active' : ''}`}
+              onClick={() => onNavigate(id)}
             >
-              {item.label}
+              {label}
             </button>
           ))}
-          <a
-            href={apiUrl('/docs')}
-            target="_blank"
-            rel="noreferrer"
-            className="nav-link nav-link--external"
-          >
-            API Docs
-          </a>
+          <span className={`nav-status nav-status--${apiStatus}`} title={`API ${statusLabel}`}>
+            <span className="nav-status-dot" />
+            <span className="nav-status-label">{statusLabel}</span>
+          </span>
         </nav>
-
-        <div className={`api-pill api-pill--${statusTone}`} title={healthInfo?.model ? `Model: ${healthInfo.model}` : statusLabel}>
-          <span className="api-pill-dot" />
-          <span className="api-pill-text">{statusLabel}</span>
-        </div>
       </div>
     </header>
   );

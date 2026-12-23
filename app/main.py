@@ -257,15 +257,21 @@ def batch_predict_endpoint(req: BatchRequest, request: Request):
             detail=f"Batch size cannot exceed {MAX_BATCH_SIZE} URLs.",
         )
 
+    from concurrent.futures import ThreadPoolExecutor
+
     t0 = time.perf_counter()
+    with ThreadPoolExecutor(max_workers=min(10, len(req.urls))) as pool:
+        validations = list(
+            pool.map(lambda raw: validate_url(raw, max_length=MAX_URL_LENGTH), req.urls)
+        )
+
     results = []
     valid_count = 0
     invalid_count = 0
     phishing_count = 0
     legitimate_count = 0
 
-    for raw in req.urls:
-        validation = validate_url(raw, max_length=MAX_URL_LENGTH)
+    for validation in validations:
         if not validation.is_valid:
             invalid_count += 1
             results.append(model_service.build_invalid_response(validation))

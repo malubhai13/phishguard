@@ -24,6 +24,7 @@ import numpy as np
 from app.config import (
     RECOMMENDATION_INVALID,
     RECOMMENDATION_LEGITIMATE,
+    RECOMMENDATION_NOT_FOUND,
     RECOMMENDATION_PHISHING,
 )
 from app.features import (
@@ -227,21 +228,28 @@ class ModelService:
 
     @staticmethod
     def build_invalid_response(validation: ValidationResult, latency_ms: float = 0.0) -> PredictionResponse:
+        is_not_found = validation.error_code in ("domain_not_found", "dns_check_failed")
         return PredictionResponse(
             url=validation.submitted_url,
             normalized_url=None,
             validation_status="invalid",
             valid=False,
-            hostname=None,
-            scheme=None,
+            domain_exists=validation.domain_exists,
+            error_code=validation.error_code,
+            hostname=validation.hostname,
+            scheme=validation.scheme,
             timestamp=datetime.now(timezone.utc).isoformat(),
             label="Invalid URL",
             risk_score=None,
             confidence=None,
-            confidence_note="No prediction was generated because the input failed URL validation.",
+            confidence_note=(
+                "No prediction was made because this domain could not be verified as an existing website."
+                if is_not_found
+                else "No prediction was generated because the input failed URL validation."
+            ),
             risk_level="invalid",
             security_status="invalid_url",
-            recommendation=RECOMMENDATION_INVALID,
+            recommendation=RECOMMENDATION_NOT_FOUND if is_not_found else RECOMMENDATION_INVALID,
             features=[],
             explanations=[],
             reasons=[],
@@ -276,6 +284,8 @@ class ModelService:
             normalized_url=validation.normalized_url,
             validation_status="valid",
             valid=True,
+            domain_exists=validation.domain_exists,
+            error_code=None,
             hostname=validation.hostname,
             scheme=validation.scheme,
             timestamp=datetime.now(timezone.utc).isoformat(),

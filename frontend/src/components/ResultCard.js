@@ -7,296 +7,219 @@ import {
 } from './Icons';
 import './ResultCard.css';
 
-const CATEGORIES = ['All', 'Domain', 'Structure', 'Characters', 'Lexical', 'Keywords'];
-
-function formatTimestamp(iso) {
+function formatTime(iso) {
   if (!iso) return '—';
   try {
-    const d = new Date(iso);
-    return d.toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+    return new Date(iso).toLocaleString(undefined, {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    });
   } catch {
     return iso;
   }
 }
 
-function formatFeatureValue(name, value) {
+function formatVal(name, val) {
   if (['has_ip_address', 'has_https', 'has_suspicious_keywords', 'tld_in_path', 'has_port', 'is_shortened'].includes(name)) {
-    return value === 1 ? 'Yes (1)' : 'No (0)';
+    return val === 1 ? 'Yes' : 'No';
   }
   if (['digit_ratio', 'special_char_ratio', 'entropy'].includes(name)) {
-    return Number(value).toFixed(4);
+    return Number(val).toFixed(3);
   }
-  return String(value);
+  return String(val);
 }
 
-export default function ResultCard({ result, onAnalyzeAnother, onQuickAnalyze, backLabel = 'Analyze another URL' }) {
-  const [selectedCategory, setSelectedCategory] = useState('All');
+export default function ResultCard({ result, onAnalyzeAnother, backLabel = 'Check another link' }) {
+  const [showFeatures, setShowFeatures] = useState(false);
   const [showRaw, setShowRaw] = useState(false);
 
   const isInvalid = result.validation_status === 'invalid' || !result.valid;
+  const isNotFound = isInvalid && (result.error_code === 'domain_not_found' || result.error_code === 'dns_check_failed');
   const isPhishing = !isInvalid && result.label === 'Phishing';
-
-  const features = useMemo(() => result.features || [], [result.features]);
-  const filteredFeatures = useMemo(() => {
-    if (selectedCategory === 'All') return features;
-    return features.filter((f) => f.category === selectedCategory);
-  }, [features, selectedCategory]);
-
-  const explanations = result.explanations || [];
-  const maxAbsShap = useMemo(() => {
-    if (!explanations.length) return 0.1;
-    return Math.max(...explanations.map((e) => Math.abs(e.shap_value)), 0.01);
-  }, [explanations]);
-
-  const phishPct = result.risk_score != null ? (result.risk_score * 100).toFixed(1) : null;
-  const legitPct = result.risk_score != null ? ((1 - result.risk_score) * 100).toFixed(1) : null;
-  const confidencePct = result.confidence != null ? (result.confidence * 100).toFixed(1) : null;
-
   const tone = isInvalid ? 'invalid' : isPhishing ? 'phishing' : 'legitimate';
 
+  const explanations = result.explanations || [];
+  const maxAbsShap = useMemo(
+    () => (explanations.length ? Math.max(...explanations.map((e) => Math.abs(e.shap_value)), 0.01) : 0.1),
+    [explanations]
+  );
+
+  const phishPct = result.risk_score != null ? (result.risk_score * 100).toFixed(1) : null;
+  const verdictHeading = isNotFound
+    ? 'Website not found'
+    : isInvalid
+      ? 'Invalid URL'
+      : isPhishing
+        ? 'Likely phishing'
+        : 'Looks legitimate';
+
+  const statusText = isNotFound
+    ? 'Domain could not be resolved'
+    : isInvalid
+      ? 'Invalid format'
+      : result.domain_exists === true
+        ? 'Active domain verified'
+        : 'Valid URL';
+
   return (
-    <section className="result-page">
-      <div className="result-toolbar">
-        <button type="button" className="back-link-btn" onClick={onAnalyzeAnother}>
+    <section className="result-wrap">
+      <div className="result-top">
+        <button type="button" className="back-btn" onClick={onAnalyzeAnother}>
           <IconArrowLeft size={15} />
           <span>{backLabel}</span>
         </button>
         {result.latency_ms != null && (
-          <span className="toolbar-meta">Analysis time: {result.latency_ms.toFixed(1)} ms</span>
+          <span className="result-time">{Math.round(result.latency_ms)} ms</span>
         )}
       </div>
 
-      {/* Verdict Banner */}
-      <div className={`verdict-banner verdict-banner--${tone}`}>
-        <div className="verdict-main">
-          <div className={`verdict-icon-wrap verdict-icon-wrap--${tone}`}>
+      <div className={`verdict-card verdict-card--${tone}`}>
+        <div className="verdict-left">
+          <div className={`verdict-icon verdict-icon--${tone}`}>
             {isInvalid ? (
-              <IconAlertTriangle size={22} />
+              <IconAlertTriangle size={20} />
             ) : isPhishing ? (
-              <IconShieldAlert size={22} />
+              <IconShieldAlert size={20} />
             ) : (
-              <IconCheckCircle size={22} />
+              <IconCheckCircle size={20} />
             )}
           </div>
           <div>
-            <div className="verdict-eyebrow">
-              {isInvalid
-                ? 'Validation Failed · ML Model Not Executed'
-                : isPhishing
-                  ? 'Security Status · Phishing Indicators Detected'
-                  : 'Security Status · No Phishing Indicators Detected'}
-            </div>
-            <h2 className="verdict-title">
-              {isInvalid ? 'Invalid URL' : isPhishing ? 'Phishing' : 'Legitimate'}
-            </h2>
+            <h1 className="verdict-title">{verdictHeading}</h1>
+            <p className="verdict-sub">
+              {isInvalid ? (result.error_message || result.recommendation) : result.recommendation}
+            </p>
           </div>
         </div>
 
-        <div className="verdict-badges">
-          {!isInvalid && confidencePct !== null && (
-            <div className="verdict-metric">
-              <span className="verdict-metric-label">Model Class Probability</span>
-              <span className="verdict-metric-value">{confidencePct}%</span>
-            </div>
-          )}
-          <span className={`risk-badge risk-badge--${tone}`}>
-            {isInvalid ? 'INVALID INPUT' : `${result.risk_level.toUpperCase()} RISK`}
-          </span>
+        {!isInvalid && phishPct !== null && (
+          <div className="verdict-score">
+            <span className="score-num">{phishPct}%</span>
+            <span className="score-cap">phishing score</span>
+          </div>
+        )}
+      </div>
+
+      <div className="meta-card">
+        <div className="meta-row meta-row--full">
+          <span className="meta-key">URL</span>
+          <code className="meta-val meta-val--mono">{result.url || '(empty)'}</code>
+        </div>
+        <div className="meta-row">
+          <span className="meta-key">Domain</span>
+          <code className="meta-val meta-val--mono">{result.hostname || '—'}</code>
+        </div>
+        <div className="meta-row">
+          <span className="meta-key">Status</span>
+          <span className="meta-val">{statusText}</span>
+        </div>
+        <div className="meta-row">
+          <span className="meta-key">Checked</span>
+          <span className="meta-val">{formatTime(result.timestamp)}</span>
         </div>
       </div>
 
-      {/* Security Recommendation */}
-      <div className={`recommendation-box recommendation-box--${tone}`}>
-        <div className="recommendation-title">Security Recommendation</div>
-        <p className="recommendation-text">
-          {result.error_message && isInvalid ? (
-            <>
-              <strong>{result.recommendation}</strong> {result.error_message}
-            </>
-          ) : (
-            result.recommendation
-          )}
-        </p>
-      </div>
-
-      {/* URL Information Grid */}
-      <div className="panel-card">
-        <div className="panel-header">
-          <h3 className="panel-title">URL Information</h3>
-          <span className={`status-tag status-tag--${isInvalid ? 'invalid' : 'valid'}`}>
-            {isInvalid ? 'Invalid syntax' : 'Valid syntax'}
-          </span>
-        </div>
-        <div className="info-grid">
-          <div className="info-item info-item--full">
-            <span className="info-label">Submitted URL</span>
-            <code className="info-value info-value--mono">{result.url || '(empty input)'}</code>
-          </div>
-          <div className="info-item">
-            <span className="info-label">Validation Status</span>
-            <span className="info-value">{isInvalid ? 'Invalid — rejected prior to ML inference' : 'Valid — parsed offline without network requests'}</span>
-          </div>
-          <div className="info-item">
-            <span className="info-label">Extracted Hostname</span>
-            <code className="info-value info-value--mono">{result.hostname || '—'}</code>
-          </div>
-          <div className="info-item">
-            <span className="info-label">Scheme</span>
-            <span className="info-value">
-              {result.scheme ? `${result.scheme.toUpperCase()}${result.scheme === 'https' ? ' (not a guarantee of safety)' : ''}` : '—'}
+      {!isInvalid && phishPct !== null && (
+        <div className="detail-card">
+          <div className="detail-head">
+            <span className="detail-title">Model score</span>
+            <span className="detail-note">
+              Not a guarantee of safety
             </span>
           </div>
-          <div className="info-item">
-            <span className="info-label">Detection Timestamp</span>
-            <code className="info-value info-value--mono">{formatTimestamp(result.timestamp)}</code>
+          <div className="meter-track" role="img" aria-label={`Phishing score ${phishPct} percent`}>
+            <div
+              className={`meter-fill meter-fill--${tone}`}
+              style={{ width: `${Math.max(2, Number(phishPct))}%` }}
+            />
+            <span className="meter-mid" />
           </div>
-        </div>
-      </div>
-
-      {/* Prediction Probabilities (valid URLs only) */}
-      {!isInvalid && phishPct !== null && (
-        <div className="panel-card">
-          <div className="panel-header">
-            <h3 className="panel-title">Random Forest Probability Output</h3>
-            <span className="panel-subtitle">Threshold: P(Phishing) ≥ 50%</span>
-          </div>
-
-          <div className="prob-bar-block">
-            <div className="prob-labels">
-              <span className="prob-label-legit">Legitimate: <strong>{legitPct}%</strong></span>
-              <span className="prob-label-phish">Phishing: <strong>{phishPct}%</strong></span>
-            </div>
-            <div className="prob-track" role="img" aria-label={`Phishing probability ${phishPct} percent`}>
-              <div
-                className={`prob-fill prob-fill--${isPhishing ? 'phishing' : 'legitimate'}`}
-                style={{ width: `${Math.max(2, Number(phishPct))}%` }}
-              />
-              <span className="prob-threshold-mark" title="Decision boundary (50%)" />
-            </div>
-            <p className="prob-disclaimer">
-              {result.confidence_note}
-            </p>
+          <div className="meter-labels">
+            <span>0% · Legitimate</span>
+            <span>50%</span>
+            <span>100% · Phishing</span>
           </div>
         </div>
       )}
 
-      {/* SHAP Explainability */}
       {!isInvalid && (
-        <div className="panel-card">
-          <div className="panel-header">
-            <div>
-              <h3 className="panel-title">SHAP Feature Contributions</h3>
-              <p className="panel-subtitle">
-                Exact feature-level impact on this prediction (positive values push toward Phishing, negative toward Legitimate).
-              </p>
-            </div>
+        <div className="detail-card">
+          <div className="detail-head">
+            <span className="detail-title">Why this score</span>
             {result.shap_available && result.shap_base_value != null && (
-              <span className="base-val-pill">Base value: {result.shap_base_value.toFixed(4)}</span>
+              <span className="detail-note">Base {result.shap_base_value.toFixed(3)}</span>
             )}
           </div>
 
           {result.shap_available && explanations.length > 0 ? (
             <div className="shap-list">
-              {explanations.map((item) => {
-                const widthPct = Math.min(100, (Math.abs(item.shap_value) / maxAbsShap) * 100);
+              {explanations.slice(0, 6).map((item) => {
+                const width = Math.min(100, (Math.abs(item.shap_value) / maxAbsShap) * 100);
                 const isPos = item.shap_value > 0;
-                const isNeg = item.shap_value < 0;
                 return (
-                  <div className="shap-row" key={item.feature}>
-                    <div className="shap-info">
-                      <div className="shap-title-line">
-                        <span className="shap-label">{item.label}</span>
-                        <code className="shap-key">{item.feature}</code>
-                        <span className="shap-actual-val">
-                          value: <code>{formatFeatureValue(item.feature, item.value)}</code>
-                        </span>
-                      </div>
-                      <p className="shap-desc">{item.explanation}</p>
+                  <div className="shap-item" key={item.feature}>
+                    <div className="shap-meta">
+                      <span className="shap-name">{item.label}</span>
+                      <span className="shap-val">{formatVal(item.feature, item.value)}</span>
                     </div>
-
-                    <div className="shap-bar-col">
-                      <div className="shap-diverging-track">
-                        <div className="shap-half shap-half--left">
-                          {isNeg && (
-                            <div
-                              className="shap-bar shap-bar--neg"
-                              style={{ width: `${widthPct}%` }}
-                            />
-                          )}
-                        </div>
-                        <div className="shap-zero-line" />
-                        <div className="shap-half shap-half--right">
-                          {isPos && (
-                            <div
-                              className="shap-bar shap-bar--pos"
-                              style={{ width: `${widthPct}%` }}
-                            />
-                          )}
-                        </div>
+                    <div className="shap-bar-wrap">
+                      <div className="shap-bar-track">
+                        <div
+                          className={`shap-bar-fill ${isPos ? 'is-pos' : 'is-neg'}`}
+                          style={{ width: `${width}%` }}
+                        />
                       </div>
-                      <span className={`shap-delta ${isPos ? 'is-pos' : isNeg ? 'is-neg' : 'is-zero'}`}>
-                        {isPos ? '+' : ''}{item.shap_value.toFixed(4)}
+                      <span className={`shap-num ${isPos ? 'is-pos' : 'is-neg'}`}>
+                        {isPos ? '+' : ''}{item.shap_value.toFixed(3)}
                       </span>
                     </div>
                   </div>
                 );
               })}
-              <div className="shap-legend">
-                <span className="legend-item"><span className="legend-swatch legend-swatch--neg" /> Toward Legitimate (−)</span>
-                <span className="legend-item"><span className="legend-swatch legend-swatch--pos" /> Toward Phishing (+)</span>
-              </div>
             </div>
           ) : (
-            <div className="empty-explain-note">
-              {result.shap_note || 'SHAP explanations are not available in this runtime environment.'}
-            </div>
+            <p className="quiet-note">
+              Detailed SHAP explanations run on the Python FastAPI backend and aren&apos;t available in the serverless runtime.
+            </p>
           )}
         </div>
       )}
 
-      {/* Extracted 25-Feature Table */}
-      {!isInvalid && features.length > 0 && (
-        <div className="panel-card">
-          <div className="panel-header panel-header--wrap">
-            <div>
-              <h3 className="panel-title">Extracted URL Features ({features.length})</h3>
-              <p className="panel-subtitle">Exact lexical and structural inputs passed to the Random Forest model.</p>
-            </div>
-            <div className="filter-pills" role="tablist" aria-label="Filter features by category">
-              {CATEGORIES.map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  role="tab"
-                  aria-selected={selectedCategory === cat}
-                  className={`filter-pill ${selectedCategory === cat ? 'is-active' : ''}`}
-                  onClick={() => setSelectedCategory(cat)}
-                >
-                  {cat}
-                </button>
-              ))}
-            </div>
-          </div>
+      <div className="toggles-row">
+        {!isInvalid && result.features && result.features.length > 0 && (
+          <button
+            type="button"
+            className="text-toggle"
+            onClick={() => setShowFeatures((v) => !v)}
+          >
+            {showFeatures ? 'Hide 25 URL details' : 'Show all 25 URL details'}
+          </button>
+        )}
+        <button type="button" className="text-toggle" onClick={() => setShowRaw((v) => !v)}>
+          {showRaw ? 'Hide raw JSON' : 'View raw JSON'}
+        </button>
+      </div>
 
+      {!isInvalid && showFeatures && (
+        <div className="detail-card table-card">
           <div className="table-scroll">
-            <table className="feature-table">
+            <table className="clean-table">
               <thead>
                 <tr>
-                  <th>Feature</th>
-                  <th>Key</th>
-                  <th>Category</th>
-                  <th className="th-right">Value</th>
-                  <th>Description</th>
+                  <th>Signal</th>
+                  <th className="align-right">Value</th>
                 </tr>
               </thead>
               <tbody>
-                {filteredFeatures.map((f) => (
+                {result.features.map((f) => (
                   <tr key={f.name}>
-                    <td className="td-feature-label">{f.label}</td>
-                    <td><code className="td-code">{f.name}</code></td>
-                    <td><span className="cat-badge">{f.category}</span></td>
-                    <td className="td-right"><code className="td-val">{formatFeatureValue(f.name, f.value)}</code></td>
-                    <td className="td-desc">{f.description}</td>
+                    <td>
+                      <div className="sig-name">{f.label}</div>
+                      <div className="sig-desc">{f.description}</div>
+                    </td>
+                    <td className="align-right">
+                      <code className="sig-val">{formatVal(f.name, f.value)}</code>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -305,19 +228,7 @@ export default function ResultCard({ result, onAnalyzeAnother, onQuickAnalyze, b
         </div>
       )}
 
-      {/* Quick actions & Raw JSON */}
-      <div className="result-footer-actions">
-        <button type="button" className="btn-outline" onClick={() => setShowRaw((v) => !v)}>
-          {showRaw ? 'Hide raw API response' : 'View raw API response'}
-        </button>
-        <button type="button" className="btn-primary-solid" onClick={onAnalyzeAnother}>
-          Analyze another URL
-        </button>
-      </div>
-
-      {showRaw && (
-        <pre className="raw-json-block">{JSON.stringify(result, null, 2)}</pre>
-      )}
+      {showRaw && <pre className="raw-box">{JSON.stringify(result, null, 2)}</pre>}
     </section>
   );
 }

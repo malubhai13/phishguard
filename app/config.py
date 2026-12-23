@@ -12,11 +12,17 @@ def _parse_origins(raw: str) -> List[str]:
     return origins or ["http://localhost:3000", "http://127.0.0.1:3000"]
 
 
+def _parse_bool(raw: str, default: bool = True) -> bool:
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
 APP_TITLE: str = "PhishGuard API"
-APP_VERSION: str = "2.0.0"
+APP_VERSION: str = "2.1.0"
 APP_DESCRIPTION: str = (
-    "Machine Learning-powered phishing URL detection API using a 25-feature "
-    "Random Forest classifier with SHAP explainability and strict offline URL validation."
+    "Phishing URL detection API: verifies URL syntax and domain existence via DNS-only "
+    "lookup before extracting 25 URL features for the Random Forest classifier and SHAP."
 )
 
 ROOT_PATH: str = os.getenv("ROOT_PATH", "").strip()
@@ -33,6 +39,10 @@ CORS_ORIGINS: List[str] = _parse_origins(
 # Model artifact path
 _DEFAULT_MODEL_PATH = Path(__file__).resolve().parent.parent / "model" / "phishing_model.pkl"
 MODEL_PATH: Path = Path(os.getenv("MODEL_PATH", str(_DEFAULT_MODEL_PATH)))
+
+# DNS domain existence verification (DNS A/AAAA lookup only — NEVER connects to the website)
+ENABLE_DNS_CHECK: bool = _parse_bool(os.getenv("ENABLE_DNS_CHECK"), default=True)
+DNS_TIMEOUT_SEC: float = float(os.getenv("DNS_TIMEOUT_SEC", "3.0"))
 
 # Input & security limits
 MAX_URL_LENGTH: int = int(os.getenv("MAX_URL_LENGTH", "2048"))
@@ -54,4 +64,7 @@ RECOMMENDATION_LEGITIMATE: str = (
 )
 RECOMMENDATION_INVALID: str = (
     "Invalid URL. Please enter a properly formatted URL."
+)
+RECOMMENDATION_NOT_FOUND: str = (
+    "No active website was found at this domain. Check the spelling before trying again."
 )

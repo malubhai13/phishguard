@@ -19,14 +19,19 @@ const CORS_HEADERS = {
 
 const MAX_URL_LENGTH = 2048;
 const MAX_BATCH_SIZE = 100;
+const DNS_TIMEOUT_MS = 3000;
 
 const RECOMMENDATION_PHISHING =
   "Potential phishing URL detected. Avoid entering passwords, payment information, or other sensitive data.";
 const RECOMMENDATION_LEGITIMATE =
   "No phishing indicators were detected by the current model. This does not guarantee that the website is safe.";
 const RECOMMENDATION_INVALID = "Invalid URL. Please enter a properly formatted URL.";
+const RECOMMENDATION_NOT_FOUND =
+  "No active website was found at this domain. Check the spelling before trying again.";
 const INVALID_MESSAGE_GENERIC =
   "The provided input is not a valid URL. Please enter a properly formatted URL.";
+const DOMAIN_NOT_FOUND_MESSAGE =
+  "We couldn't find a website at this domain. The phishing check was skipped.";
 
 const SUSPICIOUS_KEYWORDS = [
   "login", "verify", "secure", "update", "account", "banking",
@@ -90,6 +95,8 @@ interface ValidationResult {
   normalizedUrl?: string;
   hostname?: string;
   scheme?: string;
+  domainExists?: boolean;
+  errorCode?: string;
   errorMessage?: string;
 }
 
@@ -99,33 +106,58 @@ function isValidIPv4(host: string): boolean {
   return parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) >= 0 && Number(p) <= 255);
 }
 
-function validateUrl(raw: unknown): ValidationResult {
+async function checkDomainExists(hostname: string): Promise<{ exists: boolean; code: string }> {
+  const runLookup = async (recordType: "A" | "AAAA") => {
+    let timer: number | undefined;
+    const timeout = new Promise<string[]>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("ETIMEOUT")), DNS_TIMEOUT_MS);
+    });
+    try {
+      return await Promise.race([Deno.resolveDns(hostname, recordType), timeout]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  };
+  for (const rt of ["A", "AAAA"] as const) {
+    try {
+      const records = await runLookup(rt);
+      if (records.length > 0) return { exists: true, code: "resolved" };
+    } catch (err: any) {
+      const msg = String(err?.message || "");
+      if (msg.includes("ETIMEOUT")) return { exists: false, code: "dns_check_failed" };
+      if (err?.name === "NotFound" || msg.includes("no record")) return { exists: false, code: "domain_not_found" };
+    }
+  }
+  return { exists: false, code: "domain_not_found" };
+}
+
+async function validateUrl(raw: unknown): Promise<ValidationResult> {
   if (typeof raw !== "string") {
-    return { isValid: false, submittedUrl: "", errorMessage: "URL input cannot be empty. Please enter a properly formatted URL." };
+    return { isValid: false, submittedUrl: "", errorCode: "empty_input", errorMessage: "URL input cannot be empty. Please enter a properly formatted URL." };
   }
   const submitted = raw.trim();
   if (!submitted) {
-    return { isValid: false, submittedUrl: "", errorMessage: "URL input cannot be empty. Please enter a properly formatted URL." };
+    return { isValid: false, submittedUrl: "", errorCode: "empty_input", errorMessage: "URL input cannot be empty. Please enter a properly formatted URL." };
   }
   if (submitted.length > MAX_URL_LENGTH) {
-    return { isValid: false, submittedUrl: submitted.slice(0, MAX_URL_LENGTH), errorMessage: `URL length cannot exceed ${MAX_URL_LENGTH} characters.` };
+    return { isValid: false, submittedUrl: submitted.slice(0, MAX_URL_LENGTH), errorCode: "url_too_long", errorMessage: `URL length cannot exceed ${MAX_URL_LENGTH} characters.` };
   }
   if (CONTROL_OR_SPACE_RE.test(submitted)) {
-    return { isValid: false, submittedUrl: submitted, errorMessage: INVALID_MESSAGE_GENERIC };
+    return { isValid: false, submittedUrl: submitted, errorCode: "invalid_whitespace", errorMessage: INVALID_MESSAGE_GENERIC };
   }
 
   let candidate = submitted;
   if (submitted.includes("://")) {
     const schemeRaw = submitted.split("://", 1)[0].toLowerCase();
     if (schemeRaw !== "http" && schemeRaw !== "https") {
-      return { isValid: false, submittedUrl: submitted, errorMessage: "Unsupported URL scheme. Only HTTP and HTTPS URLs are supported." };
+      return { isValid: false, submittedUrl: submitted, errorCode: "unsupported_scheme", errorMessage: "Unsupported URL scheme. Only HTTP and HTTPS URLs are supported." };
     }
   } else {
     if (SCHEME_PREFIX_RE.test(submitted) && !HOST_PORT_RE.test(submitted)) {
-      return { isValid: false, submittedUrl: submitted, errorMessage: "Unsupported URL scheme. Only HTTP and HTTPS URLs are supported." };
+      return { isValid: false, submittedUrl: submitted, errorCode: "unsupported_scheme", errorMessage: "Unsupported URL scheme. Only HTTP and HTTPS URLs are supported." };
     }
     if (submitted.startsWith("//") || submitted.startsWith("/")) {
-      return { isValid: false, submittedUrl: submitted, errorMessage: INVALID_MESSAGE_GENERIC };
+      return { isValid: false, submittedUrl: submitted, errorCode: "missing_scheme_or_host", errorMessage: INVALID_MESSAGE_GENERIC };
     }
     candidate = "http://" + submitted;
   }
@@ -134,36 +166,58 @@ function validateUrl(raw: unknown): ValidationResult {
   try {
     parsed = new URL(candidate);
   } catch {
-    return { isValid: false, submittedUrl: submitted, errorMessage: INVALID_MESSAGE_GENERIC };
+    return { isValid: false, submittedUrl: submitted, errorCode: "parse_error", errorMessage: INVALID_MESSAGE_GENERIC };
   }
 
   const scheme = parsed.protocol.replace(":", "").toLowerCase();
   if (scheme !== "http" && scheme !== "https") {
-    return { isValid: false, submittedUrl: submitted, errorMessage: "Unsupported URL scheme. Only HTTP and HTTPS URLs are supported." };
+    return { isValid: false, submittedUrl: submitted, errorCode: "unsupported_scheme", errorMessage: "Unsupported URL scheme. Only HTTP and HTTPS URLs are supported." };
   }
 
   const rawHostname = (parsed.hostname || "").toLowerCase();
   if (!rawHostname || rawHostname.length > 253) {
-    return { isValid: false, submittedUrl: submitted, errorMessage: INVALID_MESSAGE_GENERIC };
+    return { isValid: false, submittedUrl: submitted, errorCode: "invalid_hostname", errorMessage: INVALID_MESSAGE_GENERIC };
   }
 
   const isBracketedIpv6 = rawHostname.startsWith("[") && rawHostname.endsWith("]");
   const cleanHost = isBracketedIpv6 ? rawHostname.slice(1, -1) : rawHostname;
+  let isIp = isBracketedIpv6;
 
   if (!isBracketedIpv6) {
     if (cleanHost.startsWith(".") || cleanHost.endsWith(".") || cleanHost.includes("..")) {
-      return { isValid: false, submittedUrl: submitted, errorMessage: INVALID_MESSAGE_GENERIC };
+      return { isValid: false, submittedUrl: submitted, errorCode: "invalid_hostname", errorMessage: INVALID_MESSAGE_GENERIC };
     }
     if (IPV4_CANDIDATE_RE.test(cleanHost)) {
       if (!isValidIPv4(cleanHost)) {
-        return { isValid: false, submittedUrl: submitted, errorMessage: INVALID_MESSAGE_GENERIC };
+        return { isValid: false, submittedUrl: submitted, errorCode: "invalid_hostname", errorMessage: INVALID_MESSAGE_GENERIC };
       }
+      isIp = true;
     } else {
       const labels = cleanHost.split(".");
       if (labels.length < 2 || !labels.every((l) => DOMAIN_LABEL_RE.test(l)) || !TLD_RE.test(labels[labels.length - 1])) {
-        return { isValid: false, submittedUrl: submitted, errorMessage: INVALID_MESSAGE_GENERIC };
+        return { isValid: false, submittedUrl: submitted, errorCode: "invalid_hostname", errorMessage: INVALID_MESSAGE_GENERIC };
       }
     }
+  }
+
+  let domainExists = true;
+  if (!isIp) {
+    const dnsRes = await checkDomainExists(cleanHost);
+    if (!dnsRes.exists) {
+      return {
+        isValid: false,
+        submittedUrl: submitted,
+        hostname: cleanHost,
+        scheme,
+        domainExists: false,
+        errorCode: dnsRes.code,
+        errorMessage:
+          dnsRes.code === "domain_not_found"
+            ? DOMAIN_NOT_FOUND_MESSAGE
+            : "Could not verify whether this domain exists right now. Please try again.",
+      };
+    }
+    domainExists = true;
   }
 
   return {
@@ -172,6 +226,7 @@ function validateUrl(raw: unknown): ValidationResult {
     normalizedUrl: parsed.href,
     hostname: cleanHost,
     scheme,
+    domainExists,
   };
 }
 
@@ -295,21 +350,26 @@ function riskLevel(prob: number): string {
 }
 
 function buildInvalidResponse(v: ValidationResult, latencyMs = 0) {
+  const isNotFound = v.errorCode === "domain_not_found" || v.errorCode === "dns_check_failed";
   return {
     url: v.submittedUrl,
     normalized_url: null,
     validation_status: "invalid",
     valid: false,
-    hostname: null,
-    scheme: null,
+    domain_exists: v.domainExists ?? null,
+    error_code: v.errorCode ?? null,
+    hostname: v.hostname ?? null,
+    scheme: v.scheme ?? null,
     timestamp: new Date().toISOString(),
     label: "Invalid URL",
     risk_score: null,
     confidence: null,
-    confidence_note: "No prediction was generated because the input failed URL validation.",
+    confidence_note: isNotFound
+      ? "No prediction was made because this domain could not be verified as an existing website."
+      : "No prediction was generated because the input failed URL validation.",
     risk_level: "invalid",
     security_status: "invalid_url",
-    recommendation: RECOMMENDATION_INVALID,
+    recommendation: isNotFound ? RECOMMENDATION_NOT_FOUND : RECOMMENDATION_INVALID,
     features: [],
     explanations: [],
     reasons: [],
@@ -392,7 +452,7 @@ serve(async (req: Request) => {
     if (req.method === "POST" && (path === "/" || path === "/predict" || url.pathname.endsWith("/predict"))) {
       const body = await req.json();
       const t0 = Date.now();
-      const validation = validateUrl(body?.url);
+      const validation = await validateUrl(body?.url);
       if (!validation.isValid) {
         const invalid = buildInvalidResponse(validation, Date.now() - t0);
         return new Response(JSON.stringify({ ...invalid, detail: invalid.error_message }), {
@@ -419,12 +479,12 @@ serve(async (req: Request) => {
         });
       }
       const t0 = Date.now();
+      const validations = await Promise.all(rawUrls.map((raw) => validateUrl(raw)));
       let valid_count = 0;
       let invalid_count = 0;
       let phishing_count = 0;
       let legitimate_count = 0;
-      const results = rawUrls.map((raw) => {
-        const validation = validateUrl(raw);
+      const results = validations.map((validation) => {
         if (!validation.isValid) {
           invalid_count++;
           return buildInvalidResponse(validation);

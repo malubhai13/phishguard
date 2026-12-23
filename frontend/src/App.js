@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import Navbar from './components/Navbar';
 import Hero from './components/Hero';
-import HowItWorks from './components/HowItWorks';
 import ResultCard from './components/ResultCard';
 import BatchScanner from './components/BatchScanner';
 import TechnologyPage from './components/TechnologyPage';
@@ -18,21 +17,13 @@ export default function App() {
   const [apiError, setApiError] = useState('');
   const [history, setHistory] = useState([]);
   const [apiStatus, setApiStatus] = useState('checking');
-  const [healthInfo, setHealthInfo] = useState(null);
 
   useEffect(() => {
     let active = true;
     fetch(apiUrl('/health'))
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error('unhealthy'))))
-      .then((data) => {
-        if (!active) return;
-        setHealthInfo(data);
-        setApiStatus('online');
-      })
-      .catch(() => {
-        if (!active) return;
-        setApiStatus('offline');
-      });
+      .then((res) => (res.ok ? res.json() : Promise.reject()))
+      .then(() => active && setApiStatus('online'))
+      .catch(() => active && setApiStatus('offline'));
     return () => { active = false; };
   }, []);
 
@@ -42,10 +33,10 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const recordResult = (data, fromPage) => {
+  const showResult = (data, fromPage) => {
     setResult(data);
     setPreviousPage(fromPage);
-    setHistory((prev) => [data, ...prev.filter((i) => i.url !== data.url || i.timestamp !== data.timestamp)].slice(0, 10));
+    setHistory((prev) => [data, ...prev.filter((i) => i.url !== data.url)].slice(0, 8));
     setActivePage('results');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -54,9 +45,8 @@ export default function App() {
     setApiError('');
     const check = validateUrlClient(rawUrl);
 
-    // Client-side immediate invalid URL handling (never invokes ML model)
     if (!check.valid) {
-      recordResult(buildLocalInvalidResult(rawUrl, check.error), 'home');
+      showResult(buildLocalInvalidResult(rawUrl, check.error), 'home');
       return;
     }
 
@@ -70,86 +60,70 @@ export default function App() {
 
       const data = await res.json();
 
-      // Backend returned structured Invalid URL response (HTTP 422)
       if (res.status === 422 && data?.validation_status === 'invalid') {
-        recordResult(data, 'home');
+        showResult(data, 'home');
         return;
       }
 
       if (!res.ok) {
-        setApiError(data?.detail || 'Prediction request failed. Please try again.');
+        setApiError(data?.detail || 'Could not check this URL.');
         return;
       }
 
-      recordResult(data, 'home');
+      showResult(data, 'home');
     } catch {
-      setApiError('Unable to reach the PhishGuard backend API. Ensure the server is running.');
+      setApiError('Could not reach the API. Please try again.');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleInspectBatchItem = (item) => {
-    setResult(item);
-    setPreviousPage('batch');
-    setActivePage('results');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const handleSelectHistory = (item) => {
-    setResult(item);
-    setPreviousPage('home');
-    setActivePage('results');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
   return (
-    <div className="app-shell">
-      <Navbar
-        activePage={activePage}
-        onNavigate={navigate}
-        apiStatus={apiStatus}
-        healthInfo={healthInfo}
-      />
+    <div className="app">
+      <Navbar activePage={activePage} onNavigate={navigate} apiStatus={apiStatus} />
 
       <main className="app-main">
         {activePage === 'home' && (
-          <>
-            <Hero
-              onScan={handleScan}
-              loading={loading}
-              apiError={apiError}
-              history={history}
-              onSelectHistory={handleSelectHistory}
-            />
-            <HowItWorks onNavigate={navigate} />
-          </>
+          <Hero
+            onScan={handleScan}
+            loading={loading}
+            apiError={apiError}
+            history={history}
+            onSelectHistory={(item) => showResult(item, 'home')}
+          />
         )}
 
         {activePage === 'results' && result && (
-          <div className="page-container">
+          <div className="container">
             <ResultCard
               result={result}
-              backLabel={previousPage === 'batch' ? 'Back to batch results' : 'Analyze another URL'}
+              backLabel={previousPage === 'batch' ? 'Back to batch' : 'Check another link'}
               onAnalyzeAnother={() => navigate(previousPage)}
             />
           </div>
         )}
 
         {activePage === 'batch' && (
-          <div className="page-container">
-            <BatchScanner onInspectResult={handleInspectBatchItem} />
+          <div className="container">
+            <BatchScanner
+              onInspectResult={(item) => {
+                setResult(item);
+                setPreviousPage('batch');
+                setActivePage('results');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            />
           </div>
         )}
 
-        {activePage === 'technology' && (
-          <div className="page-container">
+        {activePage === 'about' && (
+          <div className="container">
             <TechnologyPage />
           </div>
         )}
       </main>
 
-      <Footer onNavigate={navigate} />
+      <Footer />
     </div>
   );
 }

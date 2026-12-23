@@ -34,11 +34,26 @@ from app.validator import validate_url
     ],
 )
 def test_validator_accepts_valid_urls(url, expected_host, expected_scheme):
-    res = validate_url(url)
+    res = validate_url(url, verify_dns=False)
     assert res.is_valid is True
     assert res.hostname == expected_host
     assert res.scheme == expected_scheme
     assert res.error_message is None
+
+
+def test_validator_rejects_nonexistent_domain():
+    with patch("app.validator.check_domain_exists", return_value=(False, "domain_not_found")):
+        res = validate_url("http.url.com", verify_dns=True)
+        assert res.is_valid is False
+        assert res.domain_exists is False
+        assert res.error_code == "domain_not_found"
+
+
+def test_validator_accepts_resolved_domain():
+    with patch("app.validator.check_domain_exists", return_value=(True, "resolved")):
+        res = validate_url("https://github.com/scikit-learn", verify_dns=True)
+        assert res.is_valid is True
+        assert res.domain_exists is True
 
 
 @pytest.mark.parametrize(
@@ -71,7 +86,7 @@ def test_validator_accepts_valid_urls(url, expected_host, expected_scheme):
     ],
 )
 def test_validator_rejects_invalid_urls(bad_url):
-    res = validate_url(bad_url)
+    res = validate_url(bad_url, verify_dns=False)
     assert res.is_valid is False
     assert res.error_message
 

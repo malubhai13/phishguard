@@ -1,11 +1,10 @@
 """
-app/validator.py — Strict offline URL syntax validation and normalization.
+app/validator.py — URL syntax validation + safe DNS-only domain existence verification.
 
-Design guarantees:
-- NEVER performs DNS resolution, socket connections, or HTTP requests.
-- NEVER opens or visits submitted URLs (prevents SSRF and unintended traffic).
-- Distinguishes syntactically invalid inputs from valid URLs (including raw IP URLs
-  and URLs with '@' userinfo, which are legitimate syntax often abused in phishing).
+Security guarantees:
+- NEVER makes HTTP/HTTPS requests to submitted URLs (no page fetch, no redirects, no SSRF).
+- DNS check queries A/AAAA records ONLY to confirm the domain actually exists before
+  running the ML model (so non-existent domains like "http.url.com" are rejected).
 - Preserves the original submitted URL without altering its meaning.
 """
 
@@ -13,29 +12,27 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import socket
 from dataclasses import dataclass
 from typing import Optional
 from urllib.parse import urlsplit
 
-from app.config import MAX_URL_LENGTH
+from app.config import DNS_TIMEOUT_SEC, ENABLE_DNS_CHECK, MAX_URL_LENGTH
 
 ALLOWED_SCHEMES = {"http", "https"}
 
-# Detects an explicit RFC 3986 scheme followed by ":" (excluding port-like "host:8080")
 _SCHEME_PREFIX_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.\-]*):")
-# Valid DNS label: alphanumeric start/end, hyphens allowed in the middle, 1..63 chars
 _DOMAIN_LABEL_RE = re.compile(r"^[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?$")
-# TLD must contain at least 2 ASCII letters or be punycode (xn--...)
 _TLD_RE = re.compile(r"^(?:[a-zA-Z]{2,63}|xn--[a-zA-Z0-9\-]{2,59})$")
-# Whitespace or ASCII control characters anywhere in a URL
 _CONTROL_OR_SPACE_RE = re.compile(r"[\s\x00-\x1f\x7f]")
-# Looks like an IPv4 dotted-quad candidate (all digits and dots)
 _IPV4_CANDIDATE_RE = re.compile(r"^\d+(?:\.\d+)+$")
-# Looks like host:port without scheme (e.g., example.com:8080/path)
 _HOST_PORT_RE = re.compile(r"^[^/\s:?#]+:\d+(?:[/?#]|$)")
 
 INVALID_MESSAGE_GENERIC = (
     "The provided input is not a valid URL. Please enter a properly formatted URL."
+)
+DOMAIN_NOT_FOUND_MESSAGE = (
+    "We couldn't find a website at this domain. The phishing check was skipped."
 )
 
 
@@ -47,12 +44,13 @@ class ValidationResult:
     hostname: Optional[str] = None
     scheme: Optional[str] = None
     port: Optional[int] = None
+    is_ip: bool = False
+    domain_exists: Optional[bool] = None
     error_message: Optional[str] = None
     error_code: Optional[str] = None
 
 
 def _is_valid_ip(host: str) -> bool:
-    """Return True if host is a syntactically valid IPv4 or IPv6 address."""
     try:
         ipaddress.ip_address(host)
         return True
@@ -60,57 +58,45 @@ def _is_valid_ip(host: str) -> bool:
         return False
 
 
-def _validate_hostname(host: str) -> tuple[bool, Optional[str]]:
-    """Validate hostname as either a valid IP literal or well-formed DNS domain."""
+def _validate_hostname(host: str) -> tuple[bool, bool, Optional[str]]:
+    """Return (is_valid, is_ip, error_message)."""
     if not host:
-        return False, "Missing hostname."
+        return False, False, "Missing hostname."
 
-    # Reject stray brackets or invalid length
     if len(host) > 253:
-        return False, "Hostname exceeds maximum length of 253 characters."
+        return False, False, "Hostname exceeds maximum length of 253 characters."
 
-    # Handle IPv6 (urlsplit strips surrounding square brackets from .hostname)
     if ":" in host:
         if _is_valid_ip(host):
-            return True, None
-        return False, "Malformed IPv6 address."
+            return True, True, None
+        return False, False, "Malformed IPv6 address."
 
-    # Reject leading/trailing dots or consecutive dots
     if host.startswith(".") or host.endswith(".") or ".." in host:
-        return False, "Malformed domain name."
+        return False, False, "Malformed domain name."
 
-    # Purely numeric / dotted-quad candidate must be a valid IPv4 address
     if _IPV4_CANDIDATE_RE.match(host):
         if _is_valid_ip(host):
-            return True, None
-        return False, "Invalid IPv4 address."
+            return True, True, None
+        return False, False, "Invalid IPv4 address."
 
-    # Must have at least one dot (domain.tld) — rejects bare words like "hello123"
     labels = host.split(".")
     if len(labels) < 2:
-        return False, "Domain must include a valid top-level domain (e.g., example.com)."
+        return False, False, "Domain must include a valid top-level domain (e.g., example.com)."
 
-    # Validate each DNS label (support IDNA/punycode conversion cleanly)
     for label in labels:
-        if not label:
-            return False, "Malformed domain name."
-        if not _DOMAIN_LABEL_RE.match(label):
-            return False, "Hostname contains invalid label characters or formatting."
+        if not label or not _DOMAIN_LABEL_RE.match(label):
+            return False, False, "Hostname contains invalid label characters or formatting."
 
-    # Validate TLD
-    tld = labels[-1]
-    if not _TLD_RE.match(tld):
-        return False, "Domain top-level domain is invalid."
+    if not _TLD_RE.match(labels[-1]):
+        return False, False, "Domain top-level domain is invalid."
 
-    return True, None
+    return True, False, None
 
 
 def _encode_idna_hostname(host: str) -> Optional[str]:
-    """Safely convert internationalized domain names to ASCII punycode."""
     if ":" in host or _IPV4_CANDIDATE_RE.match(host):
         return host.lower()
     try:
-        # Only encode non-ASCII hostnames
         if all(ord(c) < 128 for c in host):
             return host.lower()
         return host.encode("idna").decode("ascii").lower()
@@ -118,10 +104,59 @@ def _encode_idna_hostname(host: str) -> Optional[str]:
         return None
 
 
-def validate_url(raw_url: str, max_length: int = MAX_URL_LENGTH) -> ValidationResult:
+def check_domain_exists(hostname: str, timeout: float = DNS_TIMEOUT_SEC) -> tuple[bool, str]:
     """
-    Validate URL syntax and return structured parse metadata without network access.
+    Perform a DNS-only A/AAAA lookup to verify whether a domain exists.
+    Never opens TCP/HTTP connections to the target host.
+
+    Returns (exists, reason_code):
+      - (True, "resolved")
+      - (False, "domain_not_found")
+      - (False, "dns_check_failed")
     """
+    try:
+        import dns.resolver  # type: ignore
+
+        resolver = dns.resolver.Resolver()
+        resolver.lifetime = timeout
+        resolver.timeout = timeout
+
+        for record_type in ("A", "AAAA"):
+            try:
+                answers = resolver.resolve(hostname, record_type, raise_on_no_answer=False)
+                if answers.rrset is not None and len(answers.rrset) > 0:
+                    return True, "resolved"
+            except (dns.resolver.NXDOMAIN,):
+                return False, "domain_not_found"
+            except (dns.resolver.NoAnswer, dns.resolver.YXDOMAIN):
+                continue
+            except (dns.resolver.LifetimeTimeout, dns.resolver.NoNameservers):
+                return False, "dns_check_failed"
+            except Exception:
+                continue
+
+        return False, "domain_not_found"
+    except ImportError:
+        # Fallback to stdlib DNS lookup (still no HTTP connection)
+        try:
+            infos = socket.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)
+            return (len(infos) > 0, "resolved" if infos else "domain_not_found")
+        except socket.gaierror:
+            return False, "domain_not_found"
+        except Exception:
+            return False, "dns_check_failed"
+
+
+def validate_url(
+    raw_url: str,
+    max_length: int = MAX_URL_LENGTH,
+    verify_dns: Optional[bool] = None,
+) -> ValidationResult:
+    """
+    Validate URL syntax and (unless disabled) verify domain existence via DNS-only lookup.
+    """
+    should_check_dns = ENABLE_DNS_CHECK if verify_dns is None else verify_dns
+
     if raw_url is None or not isinstance(raw_url, str):
         return ValidationResult(
             is_valid=False,
@@ -155,7 +190,6 @@ def validate_url(raw_url: str, max_length: int = MAX_URL_LENGTH) -> ValidationRe
             error_message=INVALID_MESSAGE_GENERIC,
         )
 
-    # Reject explicit schemes other than http / https
     if "://" in submitted:
         scheme_raw = submitted.split("://", 1)[0].lower()
         if not scheme_raw or scheme_raw not in ALLOWED_SCHEMES:
@@ -175,7 +209,6 @@ def validate_url(raw_url: str, max_length: int = MAX_URL_LENGTH) -> ValidationRe
                 error_code="unsupported_scheme",
                 error_message="Unsupported URL scheme. Only HTTP and HTTPS URLs are supported.",
             )
-        # Reject protocol-relative URLs without explicit scheme like "//example.com"
         if submitted.startswith("//") or submitted.startswith("/"):
             return ValidationResult(
                 is_valid=False,
@@ -204,7 +237,6 @@ def validate_url(raw_url: str, max_length: int = MAX_URL_LENGTH) -> ValidationRe
             error_message="Unsupported URL scheme. Only HTTP and HTTPS URLs are supported.",
         )
 
-    # Validate raw authority / port syntax strictly before reading parsed.port
     netloc = parsed.netloc
     if not netloc:
         return ValidationResult(
@@ -214,7 +246,6 @@ def validate_url(raw_url: str, max_length: int = MAX_URL_LENGTH) -> ValidationRe
             error_message=INVALID_MESSAGE_GENERIC,
         )
 
-    # Split off optional userinfo ("user:pass@host:port") using the LAST "@"
     host_port = netloc.rsplit("@", 1)[-1]
     if not host_port:
         return ValidationResult(
@@ -224,7 +255,6 @@ def validate_url(raw_url: str, max_length: int = MAX_URL_LENGTH) -> ValidationRe
             error_message=INVALID_MESSAGE_GENERIC,
         )
 
-    # Reject empty port like "example.com:" or multiple unbracketed colons
     if host_port.startswith("["):
         if "]" not in host_port:
             return ValidationResult(
@@ -279,7 +309,7 @@ def validate_url(raw_url: str, max_length: int = MAX_URL_LENGTH) -> ValidationRe
             error_message=INVALID_MESSAGE_GENERIC,
         )
 
-    host_ok, host_err = _validate_hostname(ascii_hostname)
+    host_ok, is_ip, host_err = _validate_hostname(ascii_hostname)
     if not host_ok:
         return ValidationResult(
             is_valid=False,
@@ -288,7 +318,30 @@ def validate_url(raw_url: str, max_length: int = MAX_URL_LENGTH) -> ValidationRe
             error_message=INVALID_MESSAGE_GENERIC if not host_err else f"{INVALID_MESSAGE_GENERIC} ({host_err})",
         )
 
-    # Preserve original meaning; only normalize scheme/hostname casing for parsed form
+    domain_exists: Optional[bool] = None
+    if is_ip:
+        domain_exists = True
+    elif should_check_dns:
+        exists, code = check_domain_exists(ascii_hostname)
+        if not exists:
+            msg = (
+                DOMAIN_NOT_FOUND_MESSAGE
+                if code == "domain_not_found"
+                else "Could not verify whether this domain exists right now. Please try again."
+            )
+            return ValidationResult(
+                is_valid=False,
+                submitted_url=submitted,
+                hostname=ascii_hostname,
+                scheme=scheme,
+                port=port,
+                is_ip=False,
+                domain_exists=False,
+                error_code=code,
+                error_message=msg,
+            )
+        domain_exists = True
+
     normalized_authority = netloc.rsplit("@", 1)
     if len(normalized_authority) == 2:
         userinfo_part, hp_part = normalized_authority
@@ -309,4 +362,6 @@ def validate_url(raw_url: str, max_length: int = MAX_URL_LENGTH) -> ValidationRe
         hostname=ascii_hostname,
         scheme=scheme,
         port=port,
+        is_ip=is_ip,
+        domain_exists=domain_exists,
     )

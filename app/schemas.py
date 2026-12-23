@@ -44,6 +44,8 @@ class PredictionResponse(BaseModel):
     normalized_url: Optional[str] = None
     validation_status: Literal["valid", "invalid"]
     valid: bool
+    domain_exists: Optional[bool] = None
+    error_code: Optional[str] = None
     hostname: Optional[str] = None
     scheme: Optional[str] = None
     timestamp: str

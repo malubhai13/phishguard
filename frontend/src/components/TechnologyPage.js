@@ -1,156 +1,51 @@
 import React, { useEffect, useState } from 'react';
 import { apiUrl } from '../config';
-import { IconAlertTriangle } from './Icons';
 import './TechnologyPage.css';
 
 export default function TechnologyPage() {
-  const [modelInfo, setModelInfo] = useState(null);
-  const [features, setFeatures] = useState([]);
-  const [error, setError] = useState('');
+  const [info, setInfo] = useState(null);
 
   useEffect(() => {
-    let active = true;
-    Promise.all([
-      fetch(apiUrl('/model/info')).then((r) => (r.ok ? r.json() : Promise.reject())),
-      fetch(apiUrl('/features')).then((r) => (r.ok ? r.json() : Promise.reject())),
-    ])
-      .then(([mInfo, fInfo]) => {
-        if (!active) return;
-        setModelInfo(mInfo);
-        setFeatures(fInfo.details || []);
-      })
-      .catch(() => {
-        if (active) setError('Live model metadata could not be loaded because the backend API is currently offline.');
-      });
-    return () => { active = false; };
+    fetch(apiUrl('/model/info'))
+      .then((r) => (r.ok ? r.json() : null))
+      .then(setInfo)
+      .catch(() => {});
   }, []);
 
   return (
-    <section className="tech-page">
-      <div className="page-header">
-        <h1 className="page-title">About &amp; Technology</h1>
-        <p className="page-subtitle">
-          Technical architecture, Random Forest modeling pipeline, feature schema, and known limitations of PhishGuard.
-        </p>
+    <section className="about-wrap">
+      <div className="page-head">
+        <h1 className="page-title">About PhishGuard</h1>
+        <p className="page-sub">A simple, honest phishing link checker built with FastAPI, scikit-learn, and React.</p>
       </div>
 
-      {error && (
-        <div className="recommendation-box recommendation-box--invalid" style={{ marginBottom: '1.5rem' }}>
-          <div className="recommendation-title">API Offline</div>
-          <p className="recommendation-text">{error}</p>
+      <div className="about-list">
+        <div className="detail-card">
+          <h2 className="about-h">1. Domain check first</h2>
+          <p className="about-p">
+            Before scoring any link, we validate its syntax and run a DNS lookup to confirm the domain actually exists.
+            Dead or fake domains like <code>http.url.com</code> are stopped right away without running the model.
+            We never open or fetch the target webpage itself.
+          </p>
         </div>
-      )}
 
-      <div className="tech-overview-grid">
-        <article className="panel-card">
-          <h2 className="panel-title">What PhishGuard Does</h2>
-          <p className="prose-text">
-            PhishGuard evaluates URLs using offline lexical and structural analysis. When a user submits a link,
-            the backend validates syntax first, rejects malformed or unsupported inputs without invoking the ML model,
-            and extracts 25 ordered numeric features for valid HTTP/HTTPS URLs.
+        <div className="detail-card">
+          <h2 className="about-h">2. How predictions work</h2>
+          <p className="about-p">
+            For real domains, we extract 25 URL signals (length, entropy, subdomains, special characters, keywords, and more)
+            and pass them to a {info?.n_estimators ?? 200}-tree Random Forest classifier.
+            On the Python FastAPI backend, SHAP explains which signals pushed the score up or down.
           </p>
-        </article>
+        </div>
 
-        <article className="panel-card">
-          <h2 className="panel-title">Random Forest Classifier</h2>
-          <p className="prose-text">
-            The model is a scikit-learn <code>RandomForestClassifier</code> ensemble combining{' '}
-            {modelInfo?.n_estimators ?? 200} decision trees. Each tree votes on the 25-feature vector, and the ensemble
-            averages class probabilities via <code>predict_proba()</code>.
+        <div className="detail-card">
+          <h2 className="about-h">3. Honest limitations</h2>
+          <p className="about-p">
+            Scores are probabilities from URL structure alone — HTTPS does not guarantee safety, and no result guarantees a website is safe.
+            Note that the currently bundled model artifact was originally trained on synthetic placeholder data and should be retrained on a real labeled phishing dataset for production accuracy.
           </p>
-        </article>
-
-        <article className="panel-card">
-          <h2 className="panel-title">Why Explainability Matters</h2>
-          <p className="prose-text">
-            Security decisions require context. Using SHAP (<code>TreeExplainer</code>), the FastAPI backend decomposes
-            each prediction into exact per-feature contributions showing which signals increased or decreased the
-            phishing probability relative to the model&apos;s base value.
-          </p>
-        </article>
+        </div>
       </div>
-
-      {modelInfo && (
-        <div className="panel-card">
-          <div className="panel-header">
-            <h2 className="panel-title">Live Model Status</h2>
-            <span className={`status-tag status-tag--${modelInfo.model_loaded ? 'valid' : 'invalid'}`}>
-              {modelInfo.model_loaded ? 'Model Loaded' : 'Model Unavailable'}
-            </span>
-          </div>
-          <div className="info-grid">
-            <div className="info-item">
-              <span className="info-label">Artifact Identifier</span>
-              <code className="info-value info-value--mono">{modelInfo.model_name}</code>
-            </div>
-            <div className="info-item">
-              <span className="info-label">Algorithm</span>
-              <span className="info-value">{modelInfo.algorithm}</span>
-            </div>
-            <div className="info-item">
-              <span className="info-label">Input Features</span>
-              <span className="info-value">{modelInfo.feature_count} ordered URL features</span>
-            </div>
-            <div className="info-item">
-              <span className="info-label">SHAP Explainability</span>
-              <span className="info-value">
-                {modelInfo.shap_available ? modelInfo.shap_method : 'Unavailable in current runtime'}
-              </span>
-            </div>
-          </div>
-
-          {modelInfo.version_warning && (
-            <div className="inline-warning">
-              <IconAlertTriangle size={16} />
-              <span>{modelInfo.version_warning}</span>
-            </div>
-          )}
-
-          <div className="limitations-block">
-            <h3 className="limitations-title">Model Limitations &amp; Transparency</h3>
-            <ul className="limitations-list">
-              {(modelInfo.limitations || []).map((line, idx) => (
-                <li key={idx}>{line}</li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      )}
-
-      {features.length > 0 && (
-        <div className="panel-card">
-          <div className="panel-header">
-            <div>
-              <h2 className="panel-title">Exact 25-Feature Contract</h2>
-              <p className="panel-subtitle">Ordered feature vector expected by the trained model.</p>
-            </div>
-          </div>
-          <div className="table-scroll">
-            <table className="feature-table">
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>Feature</th>
-                  <th>Key</th>
-                  <th>Category</th>
-                  <th>Description</th>
-                </tr>
-              </thead>
-              <tbody>
-                {features.map((f) => (
-                  <tr key={f.name}>
-                    <td className="td-muted">{f.index + 1}</td>
-                    <td className="td-feature-label">{f.label}</td>
-                    <td><code className="td-code">{f.name}</code></td>
-                    <td><span className="cat-badge">{f.category}</span></td>
-                    <td className="td-desc">{f.description}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
     </section>
   );
 }
