@@ -1,27 +1,50 @@
 import React from 'react';
+import Scanner from './Scanner';
+import { IconLock } from './Icons';
 import './Hero.css';
 
-export default function Hero() {
+export default function Hero({ onScan, loading, apiError, history, onSelectHistory }) {
   return (
-    <section className="hero">
-      <div className="hero-glow" />
+    <section className="hero-section">
       <div className="hero-inner">
-        <div className="hero-badge">🤖 Powered by Random Forest + SHAP Explainability</div>
-        <h1 className="hero-title">
-          Detect Phishing URLs<br />
-          <span className="hero-accent">Instantly & Intelligently</span>
-        </h1>
-        <p className="hero-desc">
-          PhishGuard uses a machine learning model trained on 25 URL features
-          to classify threats in real-time — and explains <em>why</em> it flagged each URL.
-        </p>
-        <div className="hero-pills">
-          <span className="pill">93% Accuracy</span>
-          <span className="pill">25 Features</span>
-          <span className="pill">SHAP Explanations</span>
-          <span className="pill">REST API</span>
-          <span className="pill">Batch Support</span>
+        <div className="hero-eyebrow">
+          <IconLock size={13} />
+          <span>Offline Lexical &amp; Structural URL Analysis</span>
         </div>
+
+        <h1 className="hero-title">Know What&apos;s Behind Every Link.</h1>
+        <p className="hero-subtitle">
+          Analyze suspicious URLs using machine learning and understand the signals
+          behind every prediction.
+        </p>
+
+        <Scanner onScan={onScan} loading={loading} apiError={apiError} />
+
+        {history.length > 0 && (
+          <div className="recent-strip">
+            <span className="recent-label">Recent in this session:</span>
+            <div className="recent-list">
+              {history.slice(0, 4).map((item, idx) => (
+                <button
+                  key={`${item.timestamp}-${idx}`}
+                  type="button"
+                  className={`recent-chip recent-chip--${
+                    item.validation_status === 'invalid'
+                      ? 'invalid'
+                      : item.label === 'Phishing'
+                        ? 'phishing'
+                        : 'legitimate'
+                  }`}
+                  onClick={() => onSelectHistory(item)}
+                  title={item.url}
+                >
+                  <span className="recent-dot" />
+                  <span className="recent-url">{item.hostname || item.url}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </section>
   );

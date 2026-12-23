@@ -21,3 +21,21 @@
   to = "/.netlify/functions/api/health"
   status = 200
   force = true
+
+[[redirects]]
+  from = "/features"
+  to = "/.netlify/functions/api/features"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/model/info"
+  to = "/.netlify/functions/api/model/info"
+  status = 200
+  force = true
+
+# SPA fallback — must be last
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
