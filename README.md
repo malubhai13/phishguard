@@ -2,6 +2,8 @@
 
 PhishGuard is a Machine Learning-based phishing URL detection platform built with **FastAPI**, **scikit-learn**, **SHAP**, and **React**.
 
+**Live Demo:** https://phishhguard.netlify.app/
+
 It validates submitted URLs offline (without DNS lookups or HTTP connections to suspicious sites), extracts 25 lexical and structural URL features, runs inference through the trained Random Forest model, and returns class probabilities with SHAP feature contributions when available.
 
 ---
