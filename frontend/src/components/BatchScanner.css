@@ -42,6 +42,7 @@
 .sum-item {
   background: var(--surface);
   border: 1px solid var(--border);
+  border-top: 3px solid var(--border-strong);
   border-radius: 10px;
   padding: 0.85rem 1rem;
   display: flex;
@@ -54,8 +55,11 @@
   line-height: 1.15;
 }
 .sum-item span { font-size: 12px; color: var(--ink-3); }
+.sum-item--safe { border-top-color: var(--safe); }
 .sum-item--safe strong { color: var(--safe); }
+.sum-item--phish { border-top-color: var(--phish); }
 .sum-item--phish strong { color: var(--phish); }
+.sum-item--warn { border-top-color: var(--warn); }
 .sum-item--warn strong { color: var(--warn); }
 
 .clickable-row { cursor: pointer; }

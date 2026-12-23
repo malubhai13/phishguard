@@ -4,6 +4,13 @@
   gap: 0.25rem;
 }
 
+.about-list .detail-card {
+  border-left: 3px solid var(--border-strong);
+}
+.about-list .detail-card:nth-child(1) { border-left-color: var(--safe); }
+.about-list .detail-card:nth-child(2) { border-left-color: var(--warn); }
+.about-list .detail-card:nth-child(3) { border-left-color: var(--clay); }
+
 .about-h {
   font-size: 15px;
   font-weight: 600;

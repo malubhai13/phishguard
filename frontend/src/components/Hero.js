@@ -1,29 +1,48 @@
 import React from 'react';
 import Scanner from './Scanner';
+import { UnderlineAccent } from './Icons';
 import './Hero.css';
 
 export default function Hero({ onScan, loading, apiError, history, onSelectHistory }) {
   return (
     <section className="hero">
       <div className="hero-inner">
-        <h1 className="hero-title">Check a link.</h1>
+        <div className="hero-badge">
+          <span className="hero-badge-dot" aria-hidden="true" />
+          <span>Domain &amp; phishing check</span>
+        </div>
+
+        <h1 className="hero-title">
+          Check a{' '}
+          <span className="title-accent-word">
+            link.
+            <UnderlineAccent />
+          </span>
+        </h1>
         <p className="hero-sub">
-          We first verify that the website actually exists, then check it for phishing signals.
+          Verify the website exists first, then spot phishing signals in seconds.
         </p>
 
         <Scanner onScan={onScan} loading={loading} apiError={apiError} />
 
-        <div className="steps-inline" aria-label="How it works">
-          <span>1. Verify domain exists</span>
-          <span className="steps-sep" aria-hidden="true">·</span>
-          <span>2. Analyze 25 URL signals</span>
-          <span className="steps-sep" aria-hidden="true">·</span>
-          <span>3. Explain the result</span>
+        <div className="steps-pills" aria-label="How it works">
+          <div className="step-pill">
+            <span className="step-num step-num--sage">1</span>
+            <span>Verify domain</span>
+          </div>
+          <div className="step-pill">
+            <span className="step-num step-num--ochre">2</span>
+            <span>Check 25 signals</span>
+          </div>
+          <div className="step-pill">
+            <span className="step-num step-num--clay">3</span>
+            <span>Clear verdict</span>
+          </div>
         </div>
 
         {history.length > 0 && (
           <div className="recent-wrap">
-            <span className="recent-label">Recent:</span>
+            <span className="recent-label">Recent</span>
             {history.slice(0, 4).map((item, idx) => (
               <button
                 key={`${item.timestamp}-${idx}`}

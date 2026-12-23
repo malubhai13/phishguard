@@ -5,31 +5,35 @@
 }
 
 :root {
-  /* Warm natural paper & forest palette — zero blue */
-  --bg: #F6F4EF;
+  /* Warm linen paper, forest pine & terracotta clay — zero blue */
+  --bg: #F7F4EE;
   --surface: #FFFFFF;
-  --surface-soft: #EFECE5;
-  --border: #E2DDD2;
-  --border-strong: #CEC7B8;
+  --surface-soft: #F0ECE3;
+  --border: #E5DFD2;
+  --border-strong: #CEC6B5;
 
-  --ink: #1E1D1A;
-  --ink-2: #59564E;
-  --ink-3: #858075;
+  --ink: #1D1C19;
+  --ink-2: #58554C;
+  --ink-3: #858074;
 
   --accent: #1F3A30;
-  --accent-hover: #152821;
+  --accent-hover: #142720;
+  --clay: #C45A3B;
+  --clay-soft: #FAEDE8;
+  --sage-soft: #E5EFE8;
+  --ochre-soft: #F9F0DD;
 
-  --safe: #226447;
-  --safe-bg: #ECF5F0;
-  --safe-border: #C4DFD0;
+  --safe: #1F6849;
+  --safe-bg: #EAF4EE;
+  --safe-border: #BEDAC9;
 
-  --phish: #A63327;
-  --phish-bg: #FBF0EE;
-  --phish-border: #EAC5BE;
+  --phish: #B33B2E;
+  --phish-bg: #FBEFEB;
+  --phish-border: #ECC2B9;
 
-  --warn: #8F5A12;
-  --warn-bg: #FBF4E6;
-  --warn-border: #E8D2A4;
+  --warn: #9E6312;
+  --warn-bg: #FBF4E4;
+  --warn-border: #EAD09B;
 
   --font-sans: 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, Menlo, monospace;
@@ -44,7 +48,7 @@ html, body {
   -webkit-font-smoothing: antialiased;
 }
 
-a { color: var(--accent); text-decoration: none; }
+a { color: var(--clay); text-decoration: none; }
 a:hover { text-decoration: underline; }
 button, input, textarea { font-family: inherit; }
 button { cursor: pointer; }

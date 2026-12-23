@@ -2,10 +2,10 @@ import React, { useState, useRef } from 'react';
 import './Scanner.css';
 
 const EXAMPLES = [
-  { url: 'https://github.com/scikit-learn/scikit-learn', label: 'github.com' },
-  { url: 'https://example.com', label: 'example.com' },
-  { url: 'http.url.com', label: 'http.url.com (not real)' },
-  { url: 'hello123', label: 'hello123 (invalid)' },
+  { url: 'https://github.com/scikit-learn/scikit-learn', label: 'github.com', dot: 'sage' },
+  { url: 'https://example.com', label: 'example.com', dot: 'sage' },
+  { url: 'http.url.com', label: 'http.url.com', dot: 'ochre' },
+  { url: 'hello123', label: 'hello123', dot: 'stone' },
 ];
 
 export default function Scanner({ onScan, loading, apiError }) {
@@ -93,7 +93,8 @@ export default function Scanner({ onScan, loading, apiError }) {
             }}
             disabled={loading}
           >
-            {ex.label}
+            <span className={`ex-dot ex-dot--${ex.dot}`} aria-hidden="true" />
+            <span>{ex.label}</span>
           </button>
         ))}
       </div>
